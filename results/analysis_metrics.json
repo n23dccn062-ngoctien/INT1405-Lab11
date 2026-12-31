@@ -1,0 +1,13 @@
+{
+  "payload_bytes": {
+    "soap_xml": 1400,
+    "rest_json": 350,
+    "grpc_protobuf": 230,
+    "grpc_vs_soap_reduction_pct": 83.57
+  },
+  "caching_gb_per_day": {
+    "no_cache": 10.0,
+    "hit_ratio_85_origin": 1.5,
+    "saved": 8.5
+  }
+}

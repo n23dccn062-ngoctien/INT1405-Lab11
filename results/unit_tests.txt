@@ -1,0 +1,15 @@
+test_tc01_public_endpoints_and_missing_jwt (test_lab11.TestLab11OrderAPI.test_tc01_public_endpoints_and_missing_jwt) ... ok
+test_tc02_jwt_hs256_tamper_alg_none_and_expiry (test_lab11.TestLab11OrderAPI.test_tc02_jwt_hs256_tamper_alg_none_and_expiry) ... ok
+test_tc03_full_crud_and_server_total (test_lab11.TestLab11OrderAPI.test_tc03_full_crud_and_server_total) ... ok
+test_tc04_idempotent_put (test_lab11.TestLab11OrderAPI.test_tc04_idempotent_put) ... ok
+test_tc05_validation_400_and_not_found_404 (test_lab11.TestLab11OrderAPI.test_tc05_validation_400_and_not_found_404) ... ok
+test_tc06_hateoas_links_evolve_with_state (test_lab11.TestLab11OrderAPI.test_tc06_hateoas_links_evolve_with_state) ... ok
+test_tc07_conflict_409_rules (test_lab11.TestLab11OrderAPI.test_tc07_conflict_409_rules) ... ok
+test_tc08_conditional_get_etag_304 (test_lab11.TestLab11OrderAPI.test_tc08_conditional_get_etag_304) ... ok
+test_tc09_openapi_yaml_contract_parity (test_lab11.TestLab11OrderAPI.test_tc09_openapi_yaml_contract_parity) ... ok
+test_tc10_bad_login_and_unknown_route (test_lab11.TestLab11OrderAPI.test_tc10_bad_login_and_unknown_route) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 5.467s
+
+OK

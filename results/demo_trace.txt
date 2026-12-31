@@ -1,0 +1,53 @@
+============================================================================
+LAB 11: RESTFUL ORDER MANAGEMENT, HATEOAS, JWT & OPENAPI 3.0 SIMULATOR
+Server listening on http://127.0.0.1:54735 | Contract: openapi.yaml
+============================================================================
+
+--- SCENARIO 1: JWT Authentication Filter (401 & Token Issue) ---
+[HTTP GET /api/v1/orders/102] -> 401 Unauthorized | Authorization: Bearer <JWT> required
+[CLIENT] GET without token -> 401 {'error': 'MISSING_BEARER_TOKEN', 'message': 'Authorization: Bearer <JWT> required'}
+[HTTP GET /api/v1/orders/102] -> 401 Unauthorized | JWT validation failed: UNSUPPORTED_JWT_ALGORITHM
+[CLIENT] GET with alg=none token -> 401 {'error': 'UNSUPPORTED_JWT_ALGORITHM', 'message': 'JWT validation failed: UNSUPPORTED_JWT_ALGORITHM'}
+[HTTP POST /api/v1/auth/token] -> 200 OK | Issued HS256 JWT for 'alice'.
+[CLIENT] Issued Bearer JWT (eyJhbGciOiJIUzI1NiIsInR5cC... , expires_in=3600s)
+
+--- SCENARIO 2: REST CRUD Semantics (200/201/400/404) & Idempotent PUT ---
+[HTTP GET /api/v1/orders] -> 200 OK | JWT Validated (alice) | 2 orders returned.
+[CLIENT] List orders -> 200, count=2
+[HTTP POST /api/v1/orders] -> 201 Created | id=103 total=80.0.
+[CLIENT] Create order -> 201 Location=/api/v1/orders/103 total=80.0 _links=['self', 'collection', 'update', 'pay', 'cancel', 'delete']
+[HTTP POST /api/v1/orders] -> 400 Bad Request | items phải là mảng không rỗng
+[CLIENT] Empty items -> 400 {'error': 'INVALID_ITEMS', 'message': 'items phải là mảng không rỗng'}
+[HTTP GET /api/v1/orders/999] -> 404 Not Found | Không tìm thấy đơn hàng 999
+[CLIENT] Missing order -> 404 {'error': 'ORDER_NOT_FOUND', 'message': 'Không tìm thấy đơn hàng 999'}
+[HTTP PUT /api/v1/orders/103] -> 200 OK | Idempotent update v2.
+[HTTP PUT /api/v1/orders/103] -> 200 OK | Idempotent update v2.
+[CLIENT] Idempotent PUT #1 -> 200 v=2 total=160.0 | PUT #2 -> 200 v=2 total=160.0
+
+--- SCENARIO 3: HATEOAS State Transitions & 409 Conflict ---
+[HTTP GET /api/v1/orders/102] -> 200 OK | Payload + HATEOAS _links returned.
+[CLIENT] Order 102 (PENDING) _links=['self', 'collection', 'update', 'pay', 'cancel', 'delete'] ETag="9e688388da907100"
+[HTTP GET /api/v1/orders/102] -> 304 Not Modified | ETag matched.
+[CLIENT] Conditional GET (If-None-Match) -> 304 Not Modified
+[HTTP POST /api/v1/orders/102/pay] -> 200 OK | JWT Validated | State Updated to PAID.
+[CLIENT] Pay 102 -> 200 status=PAID _links=['self', 'collection', 'ship', 'cancel']
+[HTTP DELETE /api/v1/orders/102] -> 409 Conflict | Cannot delete paid order.
+[CLIENT] Delete PAID 102 -> 409 {'error': 'CONFLICT_DELETE_PAID', 'message': 'Cannot delete paid order.'}
+[HTTP POST /api/v1/orders/102/pay] -> 409 Conflict | Cannot pay order in state PAID.
+[CLIENT] Double Pay 102 -> 409 {'error': 'INVALID_STATE_TRANSITION', 'message': 'Cannot pay order in state PAID.'}
+[HTTP POST /api/v1/orders/102/ship] -> 200 OK | JWT Validated | State Updated to SHIPPED.
+[CLIENT] Ship 102 -> 200 status=SHIPPED _links=['self', 'collection']
+[HTTP POST /api/v1/orders/102/cancel] -> 409 Conflict | Cannot cancel order in state SHIPPED.
+[CLIENT] Cancel SHIPPED 102 -> 409 {'error': 'INVALID_STATE_TRANSITION', 'message': 'Cannot cancel order in state SHIPPED.'}
+
+--- SCENARIO 4: Cancel/Delete Lifecycle & OpenAPI 3.0 YAML ---
+[HTTP POST /api/v1/orders/103/cancel] -> 200 OK | JWT Validated | State Updated to CANCELLED.
+[CLIENT] Cancel 103 -> 200 status=CANCELLED _links=['self', 'collection', 'delete']
+[HTTP DELETE /api/v1/orders/103] -> 200 OK | Order 103 deleted.
+[CLIENT] Delete CANCELLED 103 -> 200 {'deleted': True, 'id': 103, 'previous_status': 'CANCELLED'}
+[HTTP GET /openapi.yaml] -> 200 OK | OpenAPI 3.0.3 YAML served.
+[CLIENT] GET /openapi.yaml -> 200, bytes=11573, header=openapi: 3.0.3
+
+--- SCENARIO 5: Lecture 11 Payload & Caching Analysis ---
+[MATH] Payload: SOAP=1400B | REST=350B | gRPC=230B (gRPC -83.57% vs SOAP)
+[MATH] Cache 85%: 10.0 GB/day -> 1.5 GB/day (saved 8.5 GB/day)
