@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import math
+from decimal import Decimal
 import threading
 import time
 from typing import Any
@@ -26,23 +28,29 @@ def _validate_items(items: Any) -> tuple[list[dict[str, Any]], float]:
     if not isinstance(items, list) or len(items) == 0:
         raise OrderError(400, "INVALID_ITEMS", "items phải là mảng không rỗng")
     cleaned: list[dict[str, Any]] = []
-    total = 0.0
+    total_cents = 0
     for idx, item in enumerate(items):
         if not isinstance(item, dict):
             raise OrderError(400, "INVALID_ITEM", f"items[{idx}] phải là object")
-        sku = str(item.get("sku", "")).strip()
-        if not sku:
+        sku = item.get("sku")
+        if not isinstance(sku, str) or not sku.strip():
             raise OrderError(400, "INVALID_SKU", f"items[{idx}].sku không được rỗng")
-        try:
-            qty = int(item["qty"])
-            price = float(item["price"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise OrderError(400, "INVALID_ITEM_NUMBERS", f"items[{idx}] thiếu qty/price hợp lệ") from exc
-        if qty <= 0 or price < 0:
-            raise OrderError(400, "INVALID_ITEM_RANGE", f"items[{idx}] yêu cầu qty > 0 và price >= 0")
-        cleaned.append({"sku": sku, "qty": qty, "price": round(price, 2)})
-        total += qty * price
-    return cleaned, round(total, 2)
+        qty, price = item.get("qty"), item.get("price")
+        if type(qty) is not int or qty <= 0:
+            raise OrderError(400, "INVALID_QUANTITY", f"items[{idx}].qty phải là số nguyên dương")
+        if type(price) not in (int, float) or price < 0 or (isinstance(price, float) and not math.isfinite(price)):
+            raise OrderError(400, "INVALID_PRICE", f"items[{idx}].price phải là số hữu hạn không âm")
+        numerator, denominator = Decimal(str(price)).as_integer_ratio()
+        cents, remainder = divmod(numerator * 100, denominator)
+        if remainder:
+            raise OrderError(400, "INVALID_PRICE", f"items[{idx}].price có quá hai chữ số thập phân")
+        cleaned.append({"sku": sku.strip(), "qty": qty, "price": price})
+        total_cents += qty * cents
+    try:
+        total = total_cents / 100
+    except OverflowError as exc:
+        raise OrderError(400, "INVALID_TOTAL", "Tổng tiền vượt phạm vi biểu diễn") from exc
+    return cleaned, total
 
 
 def build_hateoas_links(order_id: int, status: str) -> dict[str, dict[str, str]]:
@@ -110,9 +118,10 @@ class OrderRepository:
     def create_order(self, body: Any, created_by: str) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise OrderError(400, "INVALID_BODY", "Payload phải là JSON object")
-        customer = str(body.get("customer", "")).strip()
-        if not customer:
+        customer = body.get("customer")
+        if not isinstance(customer, str) or not customer.strip():
             raise OrderError(400, "INVALID_CUSTOMER", "customer không được rỗng")
+        customer = customer.strip()
         items, total = _validate_items(body.get("items"))
         now = _utc_iso()
         with self._lock:
@@ -136,9 +145,10 @@ class OrderRepository:
         """Cập nhật lũy đẳng (idempotent PUT) chỉ hợp lệ khi đơn hàng đang PENDING."""
         if not isinstance(body, dict):
             raise OrderError(400, "INVALID_BODY", "Payload phải là JSON object")
-        customer = str(body.get("customer", "")).strip()
-        if not customer:
+        customer = body.get("customer")
+        if not isinstance(customer, str) or not customer.strip():
             raise OrderError(400, "INVALID_CUSTOMER", "customer không được rỗng")
+        customer = customer.strip()
         items, total = _validate_items(body.get("items"))
         with self._lock:
             order = self._orders.get(order_id)

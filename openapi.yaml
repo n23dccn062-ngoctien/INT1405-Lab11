@@ -2,10 +2,11 @@ openapi: 3.0.3
 info:
   title: INT1405 Order Management REST API
   version: 1.0.0
-  description: "Richardson Level 2+/3 RESTful Order Management service with HATEOAS _links, HS256 JWT authentication, and state conflict handling (409)."
+  description: Richardson Level 2+/3 RESTful Order Management service with HATEOAS
+    _links, HS256 JWT authentication, and state conflict handling (409).
 servers:
-  - url: "http://127.0.0.1:8080"
-    description: Local development server
+- url: http://127.0.0.1:8080
+  description: Local development server
 components:
   securitySchemes:
     bearerAuth:
@@ -16,12 +17,13 @@ components:
     OrderItem:
       type: object
       required:
-        - sku
-        - qty
-        - price
+      - sku
+      - qty
+      - price
       properties:
         sku:
           type: string
+          pattern: \S
           example: LAB-KIT-02
         qty:
           type: integer
@@ -30,27 +32,62 @@ components:
         price:
           type: number
           minimum: 0
+          multipleOf: 0.01
           example: 125.0
+    OrderList:
+      type: object
+      required:
+      - orders
+      - count
+      - _links
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        count:
+          type: integer
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/LinkItem'
+    DeleteResult:
+      type: object
+      required:
+      - id
+      - deleted
+      - previous_status
+      properties:
+        id:
+          type: integer
+        deleted:
+          type: boolean
+        previous_status:
+          type: string
+          enum:
+          - PENDING
+          - CANCELLED
     OrderInput:
       type: object
       required:
-        - customer
-        - items
+      - customer
+      - items
       properties:
         customer:
           type: string
+          pattern: \S
           example: Nguyen An
         items:
           type: array
           minItems: 1
           items:
-            $ref: "#/components/schemas/OrderItem"
+            $ref: '#/components/schemas/OrderItem'
     LinkItem:
       type: object
       properties:
         href:
           type: string
-          example: "/api/v1/orders/102/pay"
+          example: /api/v1/orders/102/pay
         method:
           type: string
           example: POST
@@ -66,17 +103,17 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/OrderItem"
+            $ref: '#/components/schemas/OrderItem'
         total:
           type: number
           example: 250.0
         status:
           type: string
           enum:
-            - PENDING
-            - PAID
-            - SHIPPED
-            - CANCELLED
+          - PENDING
+          - PAID
+          - SHIPPED
+          - CANCELLED
         version:
           type: integer
           example: 1
@@ -92,12 +129,12 @@ components:
         _links:
           type: object
           additionalProperties:
-            $ref: "#/components/schemas/LinkItem"
+            $ref: '#/components/schemas/LinkItem'
     AuthRequest:
       type: object
       required:
-        - username
-        - password
+      - username
+      - password
       properties:
         username:
           type: string
@@ -124,19 +161,33 @@ components:
         message:
           type: string
 paths:
-  "/health":
+  /health:
     get:
       summary: Health check
       responses:
-        200:
+        '200':
           description: Service is healthy
-  "/openapi.yaml":
+  /openapi.json:
+    get:
+      summary: OpenAPI JSON
+      responses:
+        '200':
+          description: OpenAPI document
+          content:
+            application/json:
+              schema:
+                type: object
+  /openapi.yaml:
     get:
       summary: Export OpenAPI 3.0.3 YAML contract
       responses:
-        200:
+        '200':
           description: OpenAPI YAML specification
-  "/api/v1/auth/token":
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /api/v1/auth/token:
     post:
       summary: Issue HS256 JWT Bearer token
       requestBody:
@@ -144,301 +195,409 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AuthRequest"
+              $ref: '#/components/schemas/AuthRequest'
       responses:
-        200:
+        '200':
           description: Token issued
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthResponse"
-        400:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
           description: Bad request
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        401:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
           description: Invalid credentials
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  "/api/v1/orders":
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '413':
+          description: Request body exceeds 1 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Expected application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/orders:
     get:
       summary: List orders (optional status filter)
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: status
-          in: query
-          required: false
-          schema:
-            type: string
-            enum:
-              - PENDING
-              - PAID
-              - SHIPPED
-              - CANCELLED
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - PAID
+          - SHIPPED
+          - CANCELLED
       responses:
-        200:
+        '200':
           description: List of orders with HATEOAS _links
-        401:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderList'
+        '401':
           description: Missing or invalid JWT
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '400':
+          description: Invalid status filter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Create a new order (status PENDING)
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/OrderInput"
+              $ref: '#/components/schemas/OrderInput'
       responses:
-        201:
+        '201':
           description: Order created
+          headers:
+            Location:
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        400:
+                $ref: '#/components/schemas/Order'
+        '400':
           description: Validation error
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        401:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  "/api/v1/orders/{order_id}":
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '413':
+          description: Request body exceeds 1 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Expected application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/orders/{order_id}:
     get:
       summary: Get order by ID (supports ETag / 304 Not Modified)
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
+      - in: header
+        name: If-None-Match
+        schema:
+          type: string
       responses:
-        200:
+        '200':
           description: Order found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        304:
+                $ref: '#/components/schemas/Order'
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '304':
           description: Not Modified (ETag matched)
-        401:
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
     put:
       summary: Idempotent update of a PENDING order
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/OrderInput"
+              $ref: '#/components/schemas/OrderInput'
       responses:
-        200:
+        '200':
           description: Order updated
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        400:
+                $ref: '#/components/schemas/Order'
+        '400':
           description: Validation error
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        401:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        409:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
           description: Order not editable in current state
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Request body exceeds 1 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Expected application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       summary: Delete PENDING or CANCELLED order
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
       responses:
-        200:
+        '200':
           description: Order deleted
-        401:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResult'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        409:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
           description: Cannot delete paid or shipped order
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  "/api/v1/orders/{order_id}/pay":
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/orders/{order_id}/pay:
     post:
-      summary: "Pay a PENDING order (PENDING -> PAID)"
+      summary: Pay a PENDING order (PENDING -> PAID)
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
       responses:
-        200:
+        '200':
           description: Order paid
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        401:
+                $ref: '#/components/schemas/Order'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        409:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
           description: Invalid state transition
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  "/api/v1/orders/{order_id}/cancel":
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/orders/{order_id}/cancel:
     post:
       summary: Cancel a PENDING or PAID order
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
       responses:
-        200:
+        '200':
           description: Order cancelled
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        401:
+                $ref: '#/components/schemas/Order'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        409:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
           description: Invalid state transition
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  "/api/v1/orders/{order_id}/ship":
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/orders/{order_id}/ship:
     post:
-      summary: "Ship a PAID order (PAID -> SHIPPED)"
+      summary: Ship a PAID order (PAID -> SHIPPED)
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - name: order_id
-          in: path
-          required: true
-          schema:
-            type: integer
-            example: 102
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 102
       responses:
-        200:
+        '200':
           description: Order shipped
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Order"
-        401:
+                $ref: '#/components/schemas/Order'
+        '401':
           description: Unauthorized
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        404:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+        '404':
           description: Order not found
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        409:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
           description: Invalid state transition
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'

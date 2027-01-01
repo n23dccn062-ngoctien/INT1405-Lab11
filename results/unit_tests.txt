@@ -8,8 +8,12 @@ test_tc07_conflict_409_rules (test_lab11.TestLab11OrderAPI.test_tc07_conflict_40
 test_tc08_conditional_get_etag_304 (test_lab11.TestLab11OrderAPI.test_tc08_conditional_get_etag_304) ... ok
 test_tc09_openapi_yaml_contract_parity (test_lab11.TestLab11OrderAPI.test_tc09_openapi_yaml_contract_parity) ... ok
 test_tc10_bad_login_and_unknown_route (test_lab11.TestLab11OrderAPI.test_tc10_bad_login_and_unknown_route) ... ok
+test_tc11_follow_links_after_payment (test_lab11.TestLab11OrderAPI.test_tc11_follow_links_after_payment) ... ok
+test_tc12_concurrent_pay (test_lab11.TestLab11OrderAPI.test_tc12_concurrent_pay) ... ok
+test_tc13_input_types_and_amount (test_lab11.TestLab11OrderAPI.test_tc13_input_types_and_amount) ... ok
+test_tc14_filter_and_method_semantics (test_lab11.TestLab11OrderAPI.test_tc14_filter_and_method_semantics) ... ok
 
 ----------------------------------------------------------------------
-Ran 10 tests in 5.467s
+Ran 14 tests in 8.078s
 
 OK

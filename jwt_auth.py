@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import time
 from typing import Any
 
@@ -19,6 +20,8 @@ def _b64url_encode(data: bytes) -> str:
 
 
 def _b64url_decode(segment: str) -> bytes:
+    if not segment.isascii() or not all(c.isalnum() or c in "-_" for c in segment):
+        raise JWTError("INVALID_BASE64URL")
     padding = "=" * (-len(segment) % 4)
     try:
         return base64.urlsafe_b64decode(segment + padding)
@@ -76,7 +79,12 @@ def verify_jwt(token: str, secret: bytes, now: float | None = None) -> dict[str,
         raise JWTError("MISSING_REQUIRED_CLAIMS")
 
     current = time.time() if now is None else now
-    if current >= float(payload["exp"]):
+    exp = payload["exp"]
+    if not isinstance(payload["sub"], str) or not payload["sub"]:
+        raise JWTError("INVALID_SUBJECT")
+    if type(exp) not in (int, float) or (isinstance(exp, float) and not math.isfinite(exp)):
+        raise JWTError("INVALID_EXPIRATION")
+    if current >= exp:
         raise JWTError("TOKEN_EXPIRED")
 
     return payload

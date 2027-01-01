@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import yaml
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ def build_openapi_spec() -> dict[str, Any]:
             "schema": {"type": "integer", "example": 102},
         }
     ]
-    return {
+    spec = {
         "openapi": "3.0.3",
         "info": {
             "title": "INT1405 Order Management REST API",
@@ -40,16 +41,29 @@ def build_openapi_spec() -> dict[str, Any]:
                     "type": "object",
                     "required": ["sku", "qty", "price"],
                     "properties": {
-                        "sku": {"type": "string", "example": "LAB-KIT-02"},
+                        "sku": {"type": "string", "pattern": r"\S", "example": "LAB-KIT-02"},
                         "qty": {"type": "integer", "minimum": 1, "example": 2},
-                        "price": {"type": "number", "minimum": 0, "example": 125.0},
+                        "price": {"type": "number", "minimum": 0, "multipleOf": 0.01, "example": 125.0},
                     },
+                },
+                "OrderList": {
+                    "type": "object", "required": ["orders", "count", "_links"],
+                    "properties": {
+                        "orders": {"type": "array", "items": order_ref},
+                        "count": {"type": "integer"},
+                        "_links": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/LinkItem"}},
+                    },
+                },
+                "DeleteResult": {
+                    "type": "object", "required": ["id", "deleted", "previous_status"],
+                    "properties": {"id": {"type": "integer"}, "deleted": {"type": "boolean"},
+                                   "previous_status": {"type": "string", "enum": ["PENDING", "CANCELLED"]}},
                 },
                 "OrderInput": {
                     "type": "object",
                     "required": ["customer", "items"],
                     "properties": {
-                        "customer": {"type": "string", "example": "Nguyen An"},
+                        "customer": {"type": "string", "pattern": r"\S", "example": "Nguyen An"},
                         "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/OrderItem"}},
                     },
                 },
@@ -107,10 +121,15 @@ def build_openapi_spec() -> dict[str, Any]:
                     "responses": {"200": {"description": "Service is healthy"}},
                 }
             },
+            "/openapi.json": {
+                "get": {"summary": "OpenAPI JSON", "responses": {
+                    "200": {"description": "OpenAPI document", "content": {"application/json": {"schema": {"type": "object"}}}}
+                }}
+            },
             "/openapi.yaml": {
                 "get": {
                     "summary": "Export OpenAPI 3.0.3 YAML contract",
-                    "responses": {"200": {"description": "OpenAPI YAML specification"}},
+                    "responses": {"200": {"description": "OpenAPI YAML specification", "content": {"application/yaml": {"schema": {"type": "string"}}}}},
                 }
             },
             "/api/v1/auth/token": {
@@ -140,7 +159,7 @@ def build_openapi_spec() -> dict[str, Any]:
                         }
                     ],
                     "responses": {
-                        "200": {"description": "List of orders with HATEOAS _links"},
+                        "200": {"description": "List of orders with HATEOAS _links", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrderList"}}}},
                         "401": {"description": "Missing or invalid JWT", "content": {"application/json": {"schema": err_ref}}},
                     },
                 },
@@ -152,7 +171,7 @@ def build_openapi_spec() -> dict[str, Any]:
                         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrderInput"}}},
                     },
                     "responses": {
-                        "201": {"description": "Order created", "content": {"application/json": {"schema": order_ref}}},
+                        "201": {"description": "Order created", "headers": {"Location": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": order_ref}}},
                         "400": {"description": "Validation error", "content": {"application/json": {"schema": err_ref}}},
                         "401": {"description": "Unauthorized", "content": {"application/json": {"schema": err_ref}}},
                     },
@@ -191,7 +210,7 @@ def build_openapi_spec() -> dict[str, Any]:
                     "security": sec_req,
                     "parameters": id_param,
                     "responses": {
-                        "200": {"description": "Order deleted"},
+                        "200": {"description": "Order deleted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeleteResult"}}}},
                         "401": {"description": "Unauthorized", "content": {"application/json": {"schema": err_ref}}},
                         "404": {"description": "Order not found", "content": {"application/json": {"schema": err_ref}}},
                         "409": {"description": "Cannot delete paid or shipped order", "content": {"application/json": {"schema": err_ref}}},
@@ -240,57 +259,32 @@ def build_openapi_spec() -> dict[str, Any]:
         },
     }
 
+    paths = spec["paths"]
+    def error_response(description):
+        return {"description": description, "content": {"application/json": {"schema": err_ref}}}
+    paths["/api/v1/orders"]["get"]["responses"]["400"] = error_response("Invalid status filter")
+    detail = paths["/api/v1/orders/{order_id}"]["get"]
+    detail["parameters"] = [*id_param, {"in": "header", "name": "If-None-Match", "schema": {"type": "string"}}]
+    for code in ("200", "304"):
+        detail["responses"][code]["headers"] = {h: {"schema": {"type": "string"}} for h in ("ETag", "Cache-Control")}
+    for path in paths.values():
+        for operation in path.values():
+            responses = operation["responses"]
+            if "401" in responses:
+                responses["401"]["headers"] = {"WWW-Authenticate": {"schema": {"type": "string"}}}
+            if "requestBody" in operation:
+                responses["413"] = error_response("Request body exceeds 1 MiB")
+                responses["415"] = error_response("Expected application/json")
+    return spec
 
-def _yaml_scalar(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    text = str(value)
-    if (
-        text == ""
-        or any(ch in text for ch in ":#{}[],&*!|>'\"%@`")
-        or text.startswith(("/", "-", " "))
-        or text.endswith(" ")
-        or text in ("true", "false", "null", "yes", "no")
-    ):
-        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
-    return text
+
+class _ContractDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):
+        return True  # Lặp lại schema nhỏ để hợp đồng dễ đọc trực tiếp.
 
 
-def to_yaml(obj: Any, indent: int = 0) -> str:
-    """Bộ xuất YAML chuẩn gọn nhẹ cho OpenAPI 3.0.3 (không cần PyYAML)."""
-    pad = "  " * indent
-    if isinstance(obj, dict):
-        lines: list[str] = []
-        for k, v in obj.items():
-            key_str = _yaml_scalar(k)
-            if isinstance(v, (dict, list)) and len(v) > 0:
-                lines.append(f"{pad}{key_str}:")
-                lines.append(to_yaml(v, indent + 1))
-            elif isinstance(v, dict):
-                lines.append(f"{pad}{key_str}: {{}}")
-            elif isinstance(v, list):
-                lines.append(f"{pad}{key_str}: []")
-            else:
-                lines.append(f"{pad}{key_str}: {_yaml_scalar(v)}")
-        return "\n".join(lines)
-    if isinstance(obj, list):
-        lines = []
-        for item in obj:
-            if isinstance(item, dict):
-                inner = to_yaml(item, indent + 1).splitlines()
-                if inner:
-                    first = inner[0].lstrip()
-                    lines.append(f"{pad}- {first}")
-                    lines.extend(inner[1:])
-                else:
-                    lines.append(f"{pad}- {{}}")
-            else:
-                lines.append(f"{pad}- {_yaml_scalar(item)}")
-        return "\n".join(lines)
-    return f"{pad}{_yaml_scalar(obj)}"
+def to_yaml(obj: Any) -> str:
+    return yaml.dump(obj, Dumper=_ContractDumper, sort_keys=False, allow_unicode=True).rstrip()
 
 
 def export_openapi_yaml(path: str | Path = "openapi.yaml") -> Path:

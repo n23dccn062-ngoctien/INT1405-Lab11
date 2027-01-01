@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import json
 import urllib.error
 import urllib.request
@@ -36,10 +38,24 @@ def _req(
             parsed = json.loads(raw) if "json" in ctype and raw else raw
             return resp.status, dict(resp.headers), parsed
     except urllib.error.HTTPError as err:
-        raw = err.read().decode("utf-8")
-        ctype = err.headers.get("Content-Type", "")
-        parsed = json.loads(raw) if "json" in ctype and raw else raw
-        return err.code, dict(err.headers), parsed
+        with err:
+            raw = err.read().decode("utf-8")
+            ctype = err.headers.get("Content-Type", "")
+            parsed = json.loads(raw) if "json" in ctype and raw else raw
+            return err.code, dict(err.headers), parsed
+
+
+def pay_together(base, pay_link, token):
+    """Hai client đợi nhau trước khi gửi POST tới cùng liên kết thanh toán."""
+    ready = Barrier(2)
+
+    def pay():
+        ready.wait(timeout=5)
+        return _req(pay_link["method"], base + pay_link["href"], token=token)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(pay) for _ in range(2)]
+        return [call.result() for call in calls]
 
 
 def main() -> None:
@@ -73,7 +89,7 @@ def main() -> None:
 
         st, _, auth = _req("POST", f"{base}/api/v1/auth/token", body={"username": "alice", "password": "secret123"})
         token = auth["access_token"]
-        log(f"[CLIENT] Issued Bearer JWT ({token[:26]}... , expires_in={auth['expires_in']}s)")
+        log(f"[CLIENT] Issued Bearer JWT (expires_in={auth['expires_in']}s)")
 
         # ---- Kịch bản 2: REST CRUD & Idempotent PUT ----
         log("\n--- SCENARIO 2: REST CRUD Semantics (200/201/400/404) & Idempotent PUT ---")
@@ -127,7 +143,7 @@ def main() -> None:
         st, _, d_ok = _req("DELETE", f"{base}/api/v1/orders/{oid}", token=token)
         log(f"[CLIENT] Delete CANCELLED {oid} -> {st} {d_ok}")
         st, _, yaml_txt = _req("GET", f"{base}/openapi.yaml")
-        log(f"[CLIENT] GET /openapi.yaml -> {st}, bytes={len(yaml_txt)}, header={yaml_txt.splitlines()[0]}")
+        log(f"[CLIENT] GET /openapi.yaml -> {st}, bytes={len(yaml_txt.encode('utf-8'))}, header={yaml_txt.splitlines()[0]}")
 
         # ---- Kịch bản 5: Đối chiếu số liệu bài tập Lecture 11 ----
         log("\n--- SCENARIO 5: Lecture 11 Payload & Caching Analysis ---")
@@ -143,6 +159,29 @@ def main() -> None:
         (results_dir / "analysis_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
         log(f"[MATH] Payload: SOAP={soap_b}B | REST={rest_b}B | gRPC={grpc_b}B (gRPC -{grpc_red:.2f}% vs SOAP)")
         log(f"[MATH] Cache 85%: {origin_no_cache_gb:.1f} GB/day -> {origin_cached_gb:.1f} GB/day (saved {saved_gb:.1f} GB/day)")
+        log("\n--- SCENARIO 6: Follow links from creation to cancellation ---")
+        st, headers, current = _req("POST", base + "/api/v1/orders", new_payload, token)
+        assert st == 201 and headers["Location"] == current["_links"]["self"]["href"]
+        for relation, expected in (("pay", "PAID"), ("cancel", "CANCELLED")):
+            link = current["_links"][relation]
+            st, _, current = _req(link["method"], base + link["href"], token=token)
+            assert st == 200 and current["status"] == expected
+            log(f"[FOLLOW] {relation}: {link['method']} {link['href']} -> {st} {expected}")
+        link = current["_links"]["delete"]
+        st, _, deleted = _req(link["method"], base + link["href"], token=token)
+        missing, _, _ = _req("GET", base + headers["Location"], token=token)
+        assert st == 200 and deleted["deleted"] and missing == 404
+        log(f"[FOLLOW] delete -> {st}; read original Location -> {missing}")
+
+        log("\n--- SCENARIO 7: Two clients pay the same order ---")
+        st, headers, pending = _req("POST", base + "/api/v1/orders", new_payload, token)
+        assert st == 201
+        attempts = pay_together(base, pending["_links"]["pay"], token)
+        codes = sorted(code for code, _, _ in attempts)
+        st, _, final = _req("GET", base + headers["Location"], token=token)
+        assert codes == [200, 409] and st == 200
+        assert final["status"] == "PAID" and final["version"] == pending["version"] + 1
+        log(f"[CHECK] HTTP responses={codes} | status={final['status']} | version={pending['version']} -> {final['version']}")
     finally:
         srv.stop()
 

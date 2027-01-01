@@ -10,7 +10,9 @@ import urllib.request
 from pathlib import Path
 
 from jwt_auth import JWTError, create_jwt, verify_jwt
-from openapi_spec import export_openapi_yaml
+import yaml
+from openapi_spec_validator import validate
+from demo import pay_together
 from server import OrderAPIServer
 
 
@@ -38,10 +40,11 @@ def _call(
             payload = json.loads(raw) if "json" in ctype and raw else raw
             return resp.status, dict(resp.headers), payload
     except urllib.error.HTTPError as err:
-        raw = err.read().decode("utf-8")
-        ctype = err.headers.get("Content-Type", "")
-        payload = json.loads(raw) if "json" in ctype and raw else raw
-        return err.code, dict(err.headers), payload
+        with err:
+            raw = err.read().decode("utf-8")
+            ctype = err.headers.get("Content-Type", "")
+            payload = json.loads(raw) if "json" in ctype and raw else raw
+            return err.code, dict(err.headers), payload
 
 
 class TestLab11OrderAPI(unittest.TestCase):
@@ -65,13 +68,14 @@ class TestLab11OrderAPI(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("openapi: 3.0.3", y)
 
-        st, _, err = _call("GET", f"{self.base}/api/v1/orders")
+        st, headers, err = _call("GET", f"{self.base}/api/v1/orders")
+        self.assertEqual(headers.get("WWW-Authenticate"), "Bearer")
         self.assertEqual(st, 401)
         self.assertEqual(err["error"], "MISSING_BEARER_TOKEN")
 
     def test_tc02_jwt_hs256_tamper_alg_none_and_expiry(self) -> None:
         # Sai chữ ký
-        tampered = self.token[:-2] + ("AA" if self.token[-2:] != "AA" else "BB")
+        tampered = create_jwt("alice", "customer", b"another-test-signing-key")
         st, _, _ = _call("GET", f"{self.base}/api/v1/orders", token=tampered)
         self.assertEqual(st, 401)
 
@@ -182,22 +186,78 @@ class TestLab11OrderAPI(unittest.TestCase):
         self.assertEqual(body2, "")
 
     def test_tc09_openapi_yaml_contract_parity(self) -> None:
-        p = export_openapi_yaml(Path("openapi.yaml"))
-        yaml_text = p.read_text(encoding="utf-8")
-        st, _, spec_json = _call("GET", f"{self.base}/openapi.json")
+        tracked = Path(__file__).with_name("openapi.yaml").read_text(encoding="utf-8")
+        st, _, served = _call("GET", self.base + "/openapi.yaml")
         self.assertEqual(st, 200)
-        self.assertEqual(spec_json["openapi"], "3.0.3")
-        self.assertIn("bearerAuth", spec_json["components"]["securitySchemes"])
-        for route in spec_json["paths"]:
-            self.assertIn(route, yaml_text)
-        for schema in ("Order", "OrderInput", "AuthRequest", "AuthResponse", "ErrorResponse"):
-            self.assertIn(schema, spec_json["components"]["schemas"])
+        self.assertEqual(served, tracked)
+        contract = yaml.safe_load(tracked)
+        validate(contract)
+        st, _, live = _call("GET", self.base + "/openapi.json")
+        self.assertEqual(st, 200)
+        self.assertEqual(contract, live)
+        self.assertEqual(contract["openapi"], "3.0.3")
+        expected = {
+            "/health": {"get"}, "/openapi.json": {"get"}, "/openapi.yaml": {"get"},
+            "/api/v1/auth/token": {"post"}, "/api/v1/orders": {"get", "post"},
+            "/api/v1/orders/{order_id}": {"get", "put", "delete"},
+            **{f"/api/v1/orders/{{order_id}}/{action}": {"post"} for action in ("pay", "cancel", "ship")},
+        }
+        self.assertEqual({path: set(ops) for path, ops in contract["paths"].items()}, expected)
+        for route, methods in contract["paths"].items():
+            for operation in methods.values():
+                if route.startswith("/api/v1/orders"):
+                    self.assertEqual(operation["security"], [{"bearerAuth": []}])
+                    self.assertIn("401", operation["responses"])
 
     def test_tc10_bad_login_and_unknown_route(self) -> None:
         st, _, _ = _call("POST", f"{self.base}/api/v1/auth/token", {"username": "alice", "password": "wrong"})
         self.assertEqual(st, 401)
         st, _, _ = _call("GET", f"{self.base}/api/v1/unknown", token=self.token)
         self.assertEqual(st, 404)
+
+    def test_tc11_follow_links_after_payment(self) -> None:
+        _, _, order = _call("GET", self.base + "/api/v1/orders/101", token=self.token)
+        for relation, after in (("pay", "PAID"), ("cancel", "CANCELLED")):
+            link = order["_links"][relation]
+            status, _, order = _call(link["method"], self.base + link["href"], token=self.token)
+            self.assertEqual((status, order["status"]), (200, after))
+        self.assertEqual(set(order["_links"]), {"self", "collection", "delete"})
+        link = order["_links"]["delete"]
+        status, _, result = _call(link["method"], self.base + link["href"], token=self.token)
+        self.assertTrue(result["deleted"])
+        self.assertEqual(status, 200)
+        self.assertEqual(_call("GET", self.base + link["href"], token=self.token)[0], 404)
+
+    def test_tc12_concurrent_pay(self) -> None:
+        url = self.base + "/api/v1/orders/101"
+        _, _, pending = _call("GET", url, token=self.token)
+        replies = pay_together(self.base, pending["_links"]["pay"], self.token)
+        self.assertEqual(sorted(code for code, _, _ in replies), [200, 409])
+        _, _, final = _call("GET", url, token=self.token)
+        self.assertEqual((final["status"], final["version"]), ("PAID", pending["version"] + 1))
+
+    def test_tc13_input_types_and_amount(self) -> None:
+        url = self.base + "/api/v1/orders"
+        line = {"sku": "VỞ", "qty": 3, "price": 0.10}
+        for change in ({"qty": 1.5}, {"qty": True}, {"price": "12"}, {"price": 0.001}, {"sku": None}):
+            with self.subTest(change=change):
+                st, _, _ = _call("POST", url, {"customer": "Tiến", "items": [{**line, **change}]}, self.token)
+                self.assertEqual(st, 400)
+        self.assertEqual(_call("GET", url, token=self.token)[2]["count"], 2)
+        st, _, valid = _call("POST", url, {"customer": "Tiến", "items": [line]}, self.token)
+        self.assertEqual((st, valid["total"]), (201, 0.30))
+
+    def test_tc14_filter_and_method_semantics(self) -> None:
+        url = self.base + "/api/v1/orders"
+        _call("POST", url + "/101/pay", token=self.token)
+        _, _, listing = _call("GET", url + "?status=PAID", token=self.token)
+        self.assertEqual([o["id"] for o in listing["orders"]], [101])
+        link = listing["_links"]["self"]
+        self.assertEqual(_call(link["method"], self.base + link["href"], token=self.token)[2], listing)
+        self.assertEqual(_call("GET", url + "?status=unused", token=self.token)[0], 400)
+        code, headers, _ = _call("PUT", url, token=self.token)
+        self.assertEqual(code, 405)
+        self.assertIn("POST", headers["Allow"])
 
 
 if __name__ == "__main__":
