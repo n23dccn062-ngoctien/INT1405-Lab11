@@ -111,7 +111,7 @@ Chi tiết phân tích **Idempotency**, **HATEOAS**, **so sánh Payload SOAP/RES
 
 - **Python 3.11, Flask và PyYAML.** Client demo dùng `urllib.request`. Bộ kiểm thử dùng `unittest` và `openapi-spec-validator` để đọc, kiểm tra file YAML đã commit.
 - **Chuẩn đặc tả:** RFC 7519 (JWT HS256), OpenAPI `3.0.3` YAML/JSON.
-- **GitHub Actions:** Kiểm thử tự động bằng Python 3.11 trên macOS qua `.github/workflows/macos.yml`.
+- **GitHub Actions:** Kiểm thử tự động bằng Python 3.11 trên Ubuntu qua `.github/workflows/macos.yml`.
 
 ## 7. Cấu trúc thư mục
 
@@ -206,7 +206,7 @@ Hai luồng đợi nhau trước khi gửi HTTP POST tới cùng liên kết `pa
 
 ## 11. Kiểm thử và xử lý ngoại lệ
 
-Bộ [14 kiểm thử](test_lab11.py) gọi server thật qua HTTP. Riêng TC09 đọc file YAML đang có trong repo, kiểm tra cấu trúc OpenAPI và so sánh với cả hai bản server phục vụ. [Nhật ký unittest](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)
+Bộ [14 kiểm thử](test_lab11.py) gọi server thật qua HTTP. Riêng TC09 đọc file YAML đang có trong repo, kiểm tra cấu trúc OpenAPI và so sánh với cả hai bản server phục vụ. [Nhật ký unittest](results/unit_tests.txt) · [Workflow Ubuntu](.github/workflows/macos.yml)
 
 | Mã | Nội dung kiểm thử | Mong đợi | Trạng thái |
 |---|---|---|---|
